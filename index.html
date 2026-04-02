@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>네온 스페이스 슈터</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #050510;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+        #game-ui {
+            position: absolute;
+            top: 20px;
+            text-align: center;
+            z-index: 10;
+            pointer-events: none;
+        }
+        h1 {
+            margin: 0;
+            font-size: 2rem;
+            color: #00ffff;
+            text-shadow: 0 0 10px #00ffff;
+        }
+        #scoreBoard {
+            font-size: 1.5rem;
+            color: #ff00ff;
+            text-shadow: 0 0 10px #ff00ff;
+            margin-top: 10px;
+        }
+        canvas {
+            background: linear-gradient(to bottom, #000000, #0a0a2a);
+            border: 2px solid #333;
+            box-shadow: 0 0 30px rgba(0, 255, 255, 0.2);
+            border-radius: 10px;
+        }
+        #gameOverScreen {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.85);
+            padding: 40px;
+            border-radius: 15px;
+            text-align: center;
+            border: 2px solid #ff0055;
+            box-shadow: 0 0 30px #ff0055;
+            display: none;
+        }
+        #gameOverScreen h2 {
+            margin-top: 0;
+            color: #ff0055;
+            font-size: 2.5rem;
+        }
+        button {
+            padding: 15px 30px;
+            font-size: 1.2rem;
+            background-color: transparent;
+            color: #00ffff;
+            border: 2px solid #00ffff;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: all 0.2s;
+            text-transform: uppercase;
+            font-weight: bold;
+        }
+        button:hover {
+            background-color: #00ffff;
+            color: #000;
+            box-shadow: 0 0 15px #00ffff;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-ui">
+        <h1>NEON SHOOTER</h1>
+        <div id="scoreBoard">SCORE: <span id="score">0</span></div>
+    </div>
+
+    <canvas id="gameCanvas" width="500" height="700"></canvas>
+
+    <div id="gameOverScreen">
+        <h2>GAME OVER</h2>
+        <p style="font-size: 1.5rem;">최종 점수: <span id="finalScore">0</span></p>
+        <button id="restartBtn">다시 시작 (Space)</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const finalScoreEl = document.getElementById('finalScore');
+        const restartBtn = document.getElementById('restartBtn');
+
+        let animationId;
+        let score = 0;
+        let isGameOver = false;
+
+        // 키 입력 상태 관리
+        const keys = {
+            ArrowLeft: false,
+            ArrowRight: false,
+            ArrowUp: false,
+            ArrowDown: false,
+            Space: false
+        };
+
+        // 플레이어 객체
+        const player = {
+            x: canvas.width / 2,
+            y: canvas.height - 60,
+            width: 40,
+            height: 40,
+            speed: 6,
+            color: '#00ffff',
+            cooldown: 0
+        };
+
+        // 게임 요소 배열
+        let projectiles = [];
+        let enemies = [];
+        let particles = [];
+        let stars = [];
+
+        // 배경 별 생성
+        for(let i=0; i<100; i++) {
+            stars.push({
+                x: Math.random() * canvas.width,
+                y: Math.random() * canvas.height,
+                radius: Math.random() * 1.5,
+                speed: Math.random() * 2 + 0.5
+            });
+        }
+
+        // 키보드 이벤트
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'ArrowLeft') keys.ArrowLeft = true;
+            if (e.code === 'ArrowRight') keys.ArrowRight = true;
+            if (e.code === 'ArrowUp') keys.ArrowUp = true;
+            if (e.code === 'ArrowDown') keys.ArrowDown = true;
+            if (e.code === 'Space') {
+                if (isGameOver) {
+                    initGame();
+                } else {
+                    keys.Space = true;
+                }
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'ArrowLeft') keys.ArrowLeft = false;
+            if (e.code === 'ArrowRight') keys.ArrowRight = false;
+            if (e.code === 'ArrowUp') keys.ArrowUp = false;
+            if (e.code === 'ArrowDown') keys.ArrowDown = false;
+            if (e.code === 'Space') keys.Space = false;
+        });
+
+        restartBtn.addEventListener('click', initGame);
+
+        // 파티클 클래스 (폭발 효과)
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.velocity = {
+                    x: (Math.random() - 0.5) * 8,
+                    y: (Math.random() - 0.5) * 8
+                };
+                this.radius = Math.random() * 3 + 1;
+                this.color = color;
+                this.alpha = 1;
+            }
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.restore();
+            }
+            update() {
+                this.draw();
+                this.x += this.velocity.x;
+                this.y += this.velocity.y;
+                this.alpha -= 0.02; // 서서히 사라짐
+            }
+        }
+
+        // 적 생성
+        function spawnEnemy() {
+            if (Math.random() < 0.03 + (score * 0.0001)) { // 점수가 오를수록 많이 나옴
+                const radius = Math.random() * 15 + 10;
+                const x = Math.random() * (canvas.width - radius * 2) + radius;
+                const y = -radius;
+                const speed = Math.random() * 2 + 2 + (score * 0.005);
+                const color = `hsl(${Math.random() * 60 + 300}, 100%, 50%)`; // 핑크~보라 계열
+                enemies.push({ x, y, radius, speed, color });
+            }
+        }
+
+        // 폭발 효과 생성
+        function createExplosion(x, y, color) {
+            for (let i = 0; i < 15; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+
+        // 게임 초기화
+        function initGame() {
+            isGameOver = false;
+            score = 0;
+            scoreEl.innerText = score;
+            player.x = canvas.width / 2;
+            player.y = canvas.height - 60;
+            projectiles = [];
+            enemies = [];
+            particles = [];
+            gameOverScreen.style.display = 'none';
+            if (animationId) cancelAnimationFrame(animationId);
+            animate();
+        }
+
+        // 메인 게임 루프
+        function animate() {
+            if (isGameOver) return;
+            animationId = requestAnimationFrame(animate);
+
+            // 화면 지우기 (잔상 효과)
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 배경 별 움직임
+            stars.forEach(star => {
+                star.y += star.speed;
+                if(star.y > canvas.height) star.y = 0;
+                ctx.beginPath();
+                ctx.arc(star.x, star.y, star.radius, 0, Math.PI*2);
+                ctx.fillStyle = 'white';
+                ctx.fill();
+            });
+
+            // 플레이어 이동
+            if (keys.ArrowLeft && player.x - player.width/2 > 0) player.x -= player.speed;
+            if (keys.ArrowRight && player.x + player.width/2 < canvas.width) player.x += player.speed;
+            if (keys.ArrowUp && player.y - player.height/2 > 0) player.y -= player.speed;
+            if (keys.ArrowDown && player.y + player.height/2 < canvas.height) player.y += player.speed;
+
+            // 총알 발사
+            if (player.cooldown > 0) player.cooldown--;
+            if (keys.Space && player.cooldown === 0) {
+                projectiles.push({
+                    x: player.x,
+                    y: player.y - player.height/2,
+                    radius: 4,
+                    speed: 10,
+                    color: '#00ffff'
+                });
+                player.cooldown = 10; // 연사 속도 조절
+            }
+
+            // 플레이어 그리기 (삼각형 형태의 우주선)
+            ctx.save();
+            ctx.translate(player.x, player.y);
+            ctx.beginPath();
+            ctx.moveTo(0, -player.height/2);
+            ctx.lineTo(player.width/2, player.height/2);
+            ctx.lineTo(-player.width/2, player.height/2);
+            ctx.closePath();
+            ctx.fillStyle = player.color;
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = player.color;
+            ctx.fill();
+            ctx.restore();
+
+            // 파티클 업데이트
+            particles.forEach((particle, index) => {
+                if (particle.alpha <= 0) {
+                    particles.splice(index, 1);
+                } else {
+                    particle.update();
+                }
+            });
+
+            // 총알 업데이트
+            projectiles.forEach((proj, pIndex) => {
+                proj.y -= proj.speed;
+                ctx.beginPath();
+                ctx.arc(proj.x, proj.y, proj.radius, 0, Math.PI * 2);
+                ctx.fillStyle = proj.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = proj.color;
+                ctx.fill();
+
+                // 화면 밖으로 나간 총알 제거
+                if (proj.y + proj.radius < 0) {
+                    projectiles.splice(pIndex, 1);
+                }
+            });
+
+            spawnEnemy();
+
+            // 적 업데이트 및 충돌 검사
+            enemies.forEach((enemy, eIndex) => {
+                enemy.y += enemy.speed;
+                
+                ctx.beginPath();
+                ctx.arc(enemy.x, enemy.y, enemy.radius, 0, Math.PI * 2);
+                ctx.fillStyle = enemy.color;
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = enemy.color;
+                ctx.fill();
+
+                // 1. 총알과 적의 충돌
+                projectiles.forEach((proj, pIndex) => {
+                    const dist = Math.hypot(proj.x - enemy.x, proj.y - enemy.y);
+                    if (dist - enemy.radius - proj.radius < 0) {
+                        // 폭발 효과 & 점수 증가
+                        createExplosion(enemy.x, enemy.y, enemy.color);
+                        score += 10;
+                        scoreEl.innerText = score;
+                        // 객체 제거
+                        setTimeout(() => {
+                            enemies.splice(eIndex, 1);
+                            projectiles.splice(pIndex, 1);
+                        }, 0);
+                    }
+                });
+
+                // 2. 플레이어와 적의 충돌 (게임 오버)
+                const distToPlayer = Math.hypot(player.x - enemy.x, player.y - enemy.y);
+                if (distToPlayer - enemy.radius - (player.width/2) < -5) {
+                    createExplosion(player.x, player.y, player.color);
+                    isGameOver = true;
+                    setTimeout(() => {
+                        finalScoreEl.innerText = score;
+                        gameOverScreen.style.display = 'block';
+                    }, 500);
+                }
+
+                // 화면 밖으로 나간 적 제거
+                if (enemy.y - enemy.radius > canvas.height) {
+                    enemies.splice(eIndex, 1);
+                }
+            });
+        }
+
+        initGame(); // 게임 시작
+    </script>
+</body>
+</html>
